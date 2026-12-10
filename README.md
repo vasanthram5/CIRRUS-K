@@ -1,309 +1,610 @@
-# CIRRUS-K
+CIRRUS-K
+Cloud-Native, Fault-Tolerant Resource Scheduling and Execution Platform for Semiconductor Simulation Workloads
+CIRRUS-K is a resource-aware workflow scheduling and execution platform
+designed to coordinate semiconductor simulation workloads across
+heterogeneous compute workers. It provides a persistent control plane,
+dependency-aware workflow orchestration, constraint-aware task
+placement, concurrent worker execution, retry and recovery mechanisms,
+and content-addressed artifact reuse.
 
-## Fast local start (Windows)
+The platform models a semiconductor design-evaluation pipeline as a
+directed acyclic graph (DAG). Each candidate design is processed through
+screening, circuit simulation, electromagnetic (EM) analysis,
+extraction, and evaluation stages. CIRRUS-K coordinates these stages
+while accounting for worker capacity, concurrency, tool capabilities,
+and simulated floating-license availability.
 
-## Quickest Windows launch
+The project includes a self-contained synthetic workload adapter for
+repeatable functional demonstrations and optional adapters for external
+engineering tools. Its architecture also includes integration points for
+containerized and Kubernetes-based execution environments.
+Project scope: CIRRUS-K demonstrates application-level scheduling
+and orchestration for semiconductor simulation workflows. It does not
+replace Kubernetes' native scheduler, provide commercial EDA
+license-server integration, or claim production qualification for
+multi-tenant untrusted workloads.
 
-For the local browser demo, Docker and WSL are **not required**. Install Python 3.11+, open this folder in VS Code, and double-click `start.bat`. The dashboard opens at `http://127.0.0.1:8000`. The local API starts its configured worker processes automatically. Use `http://127.0.0.1:8000/docs` for the API interface.
+1. Problem Statement
+Semiconductor simulation and design exploration involve multiple
+dependent engineering tasks. A candidate design may require screening,
+circuit-level analysis, electromagnetic simulation, parameter
+extraction, and final evaluation. These stages have dependencies and
+different resource requirements.
 
-Docker Compose and Kubernetes sections below are optional deployment paths only.
+When multiple candidates are processed concurrently, execution systems
+must coordinate:
+- Task dependencies and execution order.
+- Worker CPU, memory, and concurrency capacity.
+- Tool-specific execution capabilities.
+- Availability of floating-license tokens.
+- Transient failures, worker interruptions, and stale worker state.
+- Repeated computations and generated artifacts.
+- Execution visibility, traceability, and recovery.
+A basic queue or first-available-worker approach does not adequately
+represent all these constraints. CIRRUS-K addresses this engineering
+problem through a persistent workflow control plane and a
+constraint-aware scheduling layer.
+2. Objectives
+The primary objectives are to:
+1. Represent multi-stage semiconductor simulation pipelines as
+   validated DAG workflows.
+2. Persist workflow, task, dependency, worker, attempt, scheduling, and
+   artifact state.
+3. Schedule ready tasks using configurable scheduling policies.
+4. Place tasks only when worker resource and capability constraints can
+   be satisfied.
+5. Coordinate simulated floating-license token leases.
+6. Execute tasks concurrently through independent worker processes.
+7. Recover eligible work after transient failures or stale worker
+   heartbeats.
+8. Apply bounded exponential-backoff retries.
+9. Reuse successful outputs through SHA-256 content-addressed artifact
+   identity.
+10. Expose operational state and metrics through an API and monitoring
+    integrations.
+3. Key Capabilities
+  Capability                          Description
+  Workflow orchestration              Expands candidate batches into
+dependency-aware task graphs.
 
+  Persistent execution state          Stores batches, candidates, tasks,
+dependencies, workers, attempts,
+leases, artifacts, decisions, and
+events.
 
-No Docker, WSL, Redis, PostgreSQL, Kubernetes, or container runtime is required.
+  Scheduling policies                 Supports FIFO, Round Robin, and
+CARS.
 
-```powershell
-cd C:\path\to\CIRRUS-K
-python -m pip install -e .
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+  Constraint-aware placement          Considers CPU, memory, concurrency,
+tool capability, and license-token
+availability.
 
-Open <http://127.0.0.1:8000>. For interactive API documentation, open <http://127.0.0.1:8000/docs>.
+  Concurrent execution                Runs tasks through worker
+processes.
 
-Alternatively, run [start.bat](start.bat) from Windows Explorer or a terminal. It verifies Python and package dependencies, starts the application, and opens the dashboard in Chrome or the default browser.
+  Retry and recovery                  Retries transient failures with
+bounded exponential backoff and
+recovers eligible work after stale
+heartbeats.
 
-**CIRRUS-K** is a runnable, cloud-native scheduling and execution platform for semiconductor simulation workflows. It provides a FastAPI control plane, persistent DAGs, worker agents, constraint-aware placement, simulated floating licenses, SHA-256 artifact reuse, optional MinIO storage, and a Kubernetes Job controller.
+  Artifact reuse                      Uses SHA-256 hashes to identify and
+reuse matching successful outputs.
 
-The local synthetic workflow is self-contained: SQLite, Python 3.11+, and the included worker runtime are enough. Docker Compose adds PostgreSQL and MinIO; Kubernetes execution uses actual per-task Jobs. ngspice and openEMS are optional workload adapters, not prerequisites.
+  Candidate pruning                   Optionally prunes candidates after
+screening with an explicit reason.
 
-## What it does
+  Workload adapters                   Includes a deterministic synthetic
+adapter and optional ngspice and
+openEMS adapters.
 
-- Accepts batches of candidates and expands each into `screen → circuit → EM → extraction → evaluation` tasks.
-- Persists batches, candidates, task/dependency state, workers, simulated license leases, artifacts, attempts, scheduling decisions, and system events.
-- Implements FIFO, Round Robin, and CARS (a documented best-fit/reliability heuristic).
-- Reserves worker CPU, memory, concurrency, tool capabilities, and license tokens before dispatch.
-- Executes tasks concurrently in worker processes; retries transient failures with bounded exponential backoff and recovers work after stale heartbeats.
-- Hashes JSON outputs and reuses matching successful artifacts; can optionally prune candidates after screening with an explicit reason.
-- Exposes OpenAPI docs, Prometheus metrics, a Grafana dashboard, Docker Compose, Kubernetes Jobs, Terraform (Azure AKS), and Ansible worker-host scaffolding.
-
-## Architecture
-
+  Observability                       Exposes system events, scheduler
+decisions, worker state, and
+Prometheus metrics.
+Execution backends                  Includes an application-level
+worker runtime and an optional
+Kubernetes Job controller.
+4. High-Level Technical Architecture
+CIRRUS-K is organized around a control plane, a scheduling and
+orchestration layer, worker execution agents, persistent state, and
+artifact storage.
 ```mermaid
-flowchart LR
-  Client --> API[FastAPI control plane]
-  API --> DB[(SQLite / PostgreSQL)]
-  API --> DAG[DAG + batch state]
-  DAG --> S[Scheduler: FIFO / RR / CARS]
-  S -->|local| W[Python worker agents]
-  S -->|Kubernetes| K[Kubernetes Job controller]
-  K --> J[One Kubernetes Job per task]
-  W --> L[Simulated license leases]
-  J --> L
-  W --> A[Artifact store]
-  J --> A
-  A --> O[(Local files / MinIO)]
-  API --> P[Prometheus]
-  P --> G[Grafana]
+flowchart TB
+    Client[Client / Engineering Workflow]
+    API[FastAPI Control Plane]
+    WF[Workflow Validation and DAG Builder]
+    DB[(Persistent State Database)]
+    SCHED[Scheduling Engine]
+    LIC[Simulated License Manager]
+    WORKERS[Worker Agents]
+    ADAPTERS[Workload Adapters]
+    ART[Artifact Store]
+    OBS[Events and Prometheus Metrics]
+    KCTRL[Optional Kubernetes Job Controller]
+    K8S[Kubernetes Jobs and Nodes]
+
+    Client --> API
+    API --> WF
+    API <--> DB
+    WF --> DB
+    DB --> SCHED
+    SCHED <--> LIC
+    SCHED --> WORKERS
+    WORKERS --> ADAPTERS
+    ADAPTERS --> ART
+    WORKERS --> DB
+    API --> OBS
+    SCHED --> OBS
+    WORKERS --> OBS
+    SCHED -. optional cluster execution .-> KCTRL
+    KCTRL --> K8S
 ```
+4.1 Control Plane
+The FastAPI application provides the external interface for submitting
+candidate batches and inspecting platform state. It exposes API
+operations for workflow submission, batch status, workers, license
+availability, scheduling decisions, events, and metrics.
 
-In Kubernetes mode, the controller registers schedulable nodes as workers, CARS assigns application tasks, and a Job is pinned to the selected node with matching resource requests/limits. CIRRUS-K does not replace kube-scheduler.
+The control plane coordinates workflow creation and reads or updates
+persistent application state. The API documentation is generated through
+OpenAPI.
+4.2 Workflow and DAG Builder
+A submitted batch contains candidate designs and their parameters.
+CIRRUS-K expands each candidate into a five-stage workflow:
+1. Screen -- initial candidate screening.
+2. Circuit -- circuit-level analysis.
+3. EM -- electromagnetic analysis.
+4. Extraction -- extraction of required simulation outputs or
+   parameters.
+5. Evaluation -- final candidate evaluation.
+The workflow is represented as a DAG so that dependencies determine task
+readiness. A task becomes eligible for scheduling only after its
+prerequisite tasks have reached the required successful state.
+4.3 Scheduling Engine
+The scheduling engine selects eligible tasks and assigns them to workers
+that satisfy the task's execution constraints. It supports three
+scheduling policies:
+- FIFO (First In, First Out): prioritizes tasks according to queue
+  arrival order.
+- Round Robin: rotates scheduling preference across available
+  workers to distribute assignments.
+- CARS: a documented best-fit and reliability-oriented heuristic
+  that evaluates placement feasibility against worker resources and
+  capabilities.
+CARS is an application-level scheduling heuristic. It is not presented
+as a mathematically optimal scheduler or as a replacement for Kubernetes
+kube-scheduler.
+4.4 Constraint-Aware Placement
+Before dispatch, CIRRUS-K evaluates whether a worker can satisfy the
+task's requirements. Placement considers:
+- Available CPU capacity.
+- Available memory.
+- Worker concurrency limits.
+- Required workload or tool capabilities.
+- Available simulated license tokens.
+The scheduler reserves the relevant capacity and license lease before
+dispatching work. This is intended to prevent tasks from being assigned
+to workers that cannot satisfy their declared requirements.
+4.5 Worker Runtime
+Worker agents execute assigned tasks concurrently. They report worker
+state and heartbeats so that the control plane can determine whether a
+worker is active or stale.
 
-## Requirements
+The worker runtime invokes the selected workload adapter, records
+execution attempts, and persists results and status transitions.
+Transient failures can be retried using bounded exponential backoff.
+Eligible work can be recovered when stale worker heartbeats indicate
+that an execution agent is no longer healthy.
+4.6 Workload Adapter Layer
+CIRRUS-K separates workflow orchestration from the engineering tool used
+to execute a task.
+- Synthetic adapter: deterministic, self-contained workload used
+  for repeatable functional testing and demonstrations.
+- ngspice adapter: optional circuit simulation integration.
+- openEMS adapter: optional electromagnetic simulation
+  integration.
+The external adapters require their respective native tools and
+compatible runtime environments. They are not prerequisites for the
+synthetic workflow.
+4.7 Artifact Management
+Task outputs are identified using SHA-256 content hashes. When a
+matching successful artifact is available, CIRRUS-K can reuse it rather
+than repeating equivalent work.
 
-- Python 3.11+ for the local path.
-- Windows PowerShell, macOS, or Linux.
-- Docker Desktop with WSL2 for Compose; kind and kubectl for local Kubernetes.
-- Optional native ngspice/openEMS installations for those adapters.
+The local artifact store supports self-contained execution. Optional
+object storage integration is provided through MinIO. Artifact identity
+and reuse are distinct from workflow task identity: the hash identifies
+content, while the task records the execution context and lifecycle.
+4.8 Persistence Layer
+The persistence layer stores the state required to coordinate workflow
+execution and recovery, including:
+- Batches and candidate designs.
+- Tasks and dependency relationships.
+- Worker registrations and heartbeat state.
+- Simulated license leases.
+- Artifacts and content hashes.
+- Execution attempts and task outcomes.
+- Scheduling decisions.
+- System events.
+SQLite is suitable for local and single-host demonstrations. PostgreSQL
+is intended for multi-process or cluster-oriented deployments. The
+database task state remains authoritative; optional Redis Streams
+support does not replace the persistent task ledger.
+4.9 Optional Kubernetes Execution
+CIRRUS-K includes a Kubernetes Job controller integration. In Kubernetes
+mode, the controller registers schedulable nodes as workers. CIRRUS-K's
+application scheduler selects a worker and the controller creates a Job
+with corresponding resource requests, limits, and node placement.
 
-## Local Python setup (Windows PowerShell)
-
-From the repository root:
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-Copy-Item .env.example .env
+This is an application-level placement decision followed by Kubernetes
+Job execution. CIRRUS-K does not replace kube-scheduler; Kubernetes
+continues to perform native pod scheduling subject to the placement
+constraints supplied by the controller.
+5. Workflow Lifecycle
+A typical candidate batch follows this lifecycle:
+```mermaid
+flowchart TD
+    A[Batch Submission] --> B[Validate Candidate Input]
+    B --> C[Build Candidate DAGs]
+    C --> D[Persist Workflow and Tasks]
+    D --> E[Identify Dependency-Ready Tasks]
+    E --> F[Evaluate Scheduling Policy]
+    F --> G{Feasible Worker and License?}
+    G -- No --> E
+    G -- Yes --> H[Reserve Resources and Lease]
+    H --> I[Dispatch to Worker]
+    I --> J[Execute Workload Adapter]
+    J --> K{Execution Successful?}
+    K -- Yes --> L[Persist Result and Artifact]
+    K -- No --> M{Retry Eligible?}
+    M -- Yes --> N[Backoff and Requeue]
+    N --> E
+    M -- No --> O[Record Terminal Failure]
+    L --> P[Update Dependent Task Readiness]
+    P --> Q{All Candidate Tasks Terminal?}
+    Q -- No --> E
+    Q -- Yes --> R[Complete Candidate / Batch]
+    O --> Q
 ```
+The workflow is state-driven. Dependency completion determines task
+readiness, and the scheduler evaluates ready work against the current
+worker and license state. Execution attempts and outcomes are persisted
+to support traceability and recovery.
+6. Scheduling Policies
+6.1 FIFO
+FIFO selects eligible work according to queue order. It provides a
+simple baseline policy and is useful for comparing more resource-aware
+approaches.
+6.2 Round Robin
+Round Robin rotates worker selection to distribute assignments. It
+provides a straightforward distribution baseline, although rotation
+alone does not guarantee optimal resource utilization when workers have
+different capabilities or capacities.
+6.3 CARS
+CARS is CIRRUS-K's best-fit/reliability-oriented scheduling heuristic.
+It evaluates task feasibility against worker resource availability,
+concurrency, capabilities, and simulated license availability, then
+prefers a suitable placement according to its implemented scoring and
+selection logic.
 
-The checked-in example uses local-only demo credentials for Compose. Change them before exposing any service. For native Python, `.env` defaults to a local SQLite database and local `artifacts` directory.
+CARS should be interpreted as a heuristic implemented in this project.
+Its performance claims must be limited to the workloads and benchmark
+methodology used; it is not evidence of universal superiority over
+production cluster schedulers.
+7. Resource and License Coordination
+A task is dispatchable only when its declared execution constraints can
+be met. The scheduling layer accounts for worker CPU, memory,
+concurrency, required tool capabilities, and simulated license tokens.
 
-Start the API in one terminal:
+The license manager models floating-license leases for scheduling
+demonstrations. It does not connect to or validate entitlements against
+commercial EDA license servers. Lease state is part of the platform's
+persisted execution state.
+8. Fault Handling and Recovery
+CIRRUS-K includes mechanisms intended to handle common execution
+interruptions:
+- Worker heartbeats provide a basis for detecting stale worker state.
+- Eligible work can be recovered after stale heartbeats.
+- Transient task failures can be retried.
+- Retry delays use bounded exponential backoff.
+- Execution attempts and state transitions are persisted.
+- Resource and license reservations are coordinated with dispatch.
+These mechanisms improve resilience in the implemented runtime, but they
+do not constitute a formal guarantee of exactly-once execution. External
+side effects performed by workload adapters may require idempotency
+controls of their own.
+9. API and Observability
+The FastAPI control plane exposes operations for submitting and
+inspecting workflows and for observing scheduler and worker state.
+  API resource                        Purpose
+  POST /api/v1/batches              Submit a candidate batch and create
+its workflows.
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-cirrus api --host 127.0.0.1 --port 8000
-```
+  GET /api/v1/batches/{id}          Inspect batch and task execution
+state.
 
-Start two local workers in a second terminal:
+  GET /api/v1/workers               Inspect registered workers and
+their reported state.
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-cirrus worker --count 2 --cpu 2 --memory-mb 4096 --concurrency 2
-```
+  GET /api/v1/licenses              Inspect simulated license-token
+state.
 
-Open interactive API documentation at <http://127.0.0.1:8000/docs>. Submit a deterministic synthetic batch from PowerShell:
+  GET /api/v1/scheduler/decisions   Inspect scheduling decisions.
 
-```powershell
-$body = @{
-  name = "rc-screening"
-  scheduler = "cars"
-  pruning_enabled = $false
-  synthetic_duration_seconds = 0.05
-  candidates = @(
-    @{ name = "candidate-a"; parameters = @{ resistance_ohm = 1000; capacitance_f = 0.000001 } },
-    @{ name = "candidate-b"; parameters = @{ resistance_ohm = 2200; capacitance_f = 0.00000047 } }
-  )
-} | ConvertTo-Json -Depth 10
-$batch = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/batches `
-  -ContentType "application/json" -Body $body
-$batch.id
-Invoke-RestMethod "http://127.0.0.1:8000/api/v1/batches/$($batch.id)"
-```
+  GET /api/v1/events                Inspect recorded system events.
 
-The response includes the five-task DAG per candidate. Poll the batch endpoint until task states are terminal. Other useful requests:
+  GET /api/v1/metrics               Retrieve application metrics in API
+form.
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/workers
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/licenses
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/scheduler/decisions
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/events
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/metrics
-Invoke-WebRequest http://127.0.0.1:8000/metrics
-```
+  /metrics                          Prometheus metrics endpoint.
+/health                           Health endpoint.
+OpenAPI documentation is generated by FastAPI. API authentication can be
+enabled using the configured CIRRUS API token, supporting bearer-token
+or X-API-Key authentication on /api/*. The health endpoint is
+intentionally unauthenticated in the described configuration.
 
-Set `CIRRUS_API_TOKEN` to enable bearer-token or `X-API-Key` authentication on `/api/*`; `/health` remains unauthenticated. Do not use the example Compose credentials or an empty API token on an untrusted network.
+Observability data includes worker state, scheduling decisions, system
+events, and Prometheus metrics. A provisioned Grafana dashboard can
+visualize actual API metric samples; benchmark visualizations are
+separate from live operational monitoring.
+10. Technology Stack
+  Layer                               Technology
+  Application language                Python 3.11+
 
-## Docker Compose
+  API and control plane               FastAPI
 
-Copy `.env.example` to `.env`, update the local-only PostgreSQL/MinIO demo credentials, then:
+  API schema                          OpenAPI
 
-```powershell
-docker compose up --build
-docker compose ps
-```
+  Persistence and ORM                 SQLAlchemy
 
-The API is at `http://localhost:8000`, and MinIO's console is at `http://localhost:9001`. API and worker containers share PostgreSQL state and use MinIO for content-addressed artifacts. To stop:
+  Relational databases                SQLite; PostgreSQL for
+multi-process or cluster
+deployments
 
-```powershell
-docker compose down
-```
+  Schema migration                    Alembic
 
-To delete local persistent data as well:
+  Worker execution                    Python worker processes
 
-```powershell
-docker compose down -v
-```
+  Artifact integrity and identity     SHA-256 content hashing
 
-Redis is optional; start the included Redis Streams service with `docker compose --profile redis up --build`. `app.queue.RedisStreams` is an optional event transport utility; the SQLite/PostgreSQL task state remains authoritative.
+  Optional object storage             MinIO
 
-For Prometheus/Grafana, use the example Compose overlay:
+  Optional event transport            Redis Streams
 
-```powershell
-docker compose -f docker-compose.yml -f docker-compose.override.yml.example --profile monitoring up --build
-```
+  Metrics                             Prometheus
 
-Prometheus is on port 9090 and Grafana on port 3000. The provisioned dashboard reads actual API Prometheus samples; it does not include fabricated historical values.
+  Dashboards                          Grafana
 
-## Kubernetes with kind
+  Optional cluster execution          Kubernetes Jobs and controller
 
-Prerequisites: Docker Desktop, `kind`, `kubectl`, and a locally built image. Create the cluster and build/load the image:
+  Infrastructure scaffolding          Terraform for Azure AKS; Ansible
+for Ubuntu worker hosts
 
-```powershell
-kind create cluster --name cirrus
-docker build -t cirrus-k:local .
-kind load docker-image cirrus-k:local --name cirrus
-```
+  Optional circuit simulation         ngspice
 
-For the local kind example, replace the image reference in `api.yaml` and `controller.yaml` with `cirrus-k:local` (and the controller `--image` argument likewise). Create namespace and runtime secrets using PowerShell values rather than committing a populated Secret:
+  Optional EM simulation              openEMS
+Testing and quality tools           pytest, Ruff, mypy
+11. Data and State Model
+The platform persists the entities needed to represent and operate a
+workflow execution system:
+- Batch: a submitted group of candidate designs and workflow
+  configuration.
+- Candidate: a design instance with its parameters and execution
+  outcome.
+- Task: an individual stage in a candidate workflow.
+- Dependency: a directed relationship that controls task
+  readiness.
+- Worker: an execution agent with reported capacity, capabilities,
+  concurrency, and heartbeat state.
+- License lease: a simulated reservation of a floating-license
+  token.
+- Artifact: a stored task output identified by content hash.
+- Attempt: an individual execution attempt and its result.
+- Scheduling decision: a record of placement evaluation and
+  assignment.
+- System event: an operational event recorded during workflow
+  processing.
+The initial migration establishes the baseline schema. Automatic schema
+creation is used for convenient local setup; production schema evolution
+should be managed through reviewed Alembic revisions.
+12. Testing and Benchmark Methodology
+The repository includes unit and integration tests for application
+behavior, along with a deterministic benchmark simulation.
 
-```powershell
-kubectl apply -f infrastructure/kubernetes/namespace.yaml
-$env:DB_USER = "cirrus"
-$env:DB_PASSWORD = [guid]::NewGuid().ToString("N")
-$env:MINIO_USER = "cirrus-local"
-$env:MINIO_PASSWORD = [guid]::NewGuid().ToString("N") + "Aa1!"
-$env:API_TOKEN = [guid]::NewGuid().ToString("N")
-$encodedPassword = [uri]::EscapeDataString($env:DB_PASSWORD)
-$databaseUrl = "postgresql+psycopg://$($env:DB_USER):$encodedPassword@postgres:5432/cirrus"
-kubectl -n cirrus-k create secret generic cirrus-db `
-  --from-literal=username=$env:DB_USER --from-literal=password=$env:DB_PASSWORD
-kubectl -n cirrus-k create secret generic cirrus-secrets `
-  --from-literal=database-url=$databaseUrl --from-literal=api-token=$env:API_TOKEN `
-  --from-literal=object-access-key=$env:MINIO_USER --from-literal=object-secret-key=$env:MINIO_PASSWORD
-```
+The benchmark runner can generate JSON and SVG outputs for a configured
+candidate count and seed. The checked-in benchmark artifacts represent
+simulated workload results generated during the project build.
 
-Apply the remaining resources and wait:
+Interpretation constraints:
+- A deterministic discrete-event simulation is not a live production
+  cluster benchmark.
+- The Kubernetes comparison in the benchmark is explicitly a best-fit
+  proxy, not a measurement of kube-scheduler.
+- Simulated execution duration and scheduler outcomes should not be
+  presented as measured semiconductor tool runtime.
+- Reproducible comparisons require the same workload definitions,
+  candidate parameters, resource assumptions, and random seed.
+- Real performance claims require equivalent workloads to be executed
+  on actual deployments with retained API and Prometheus measurements.
+The project uses pytest for tests, Ruff for linting, and mypy for static
+type checking. These tools are part of the documented validation
+workflow; their presence in the repository does not by itself imply that
+every check passes in every environment.
+13. Repository Structure
+CIRRUS-K/
+├── app/
+│   ├── adapters/        # Synthetic, ngspice, and openEMS adapters
+│   ├── artifacts/       # Local and MinIO artifact storage
+│   ├── core/            # Application configuration
+│   ├── database/        # Database sessions and persistence
+│   ├── licensing/       # Simulated floating-token leases
+│   ├── models/          # Persistent data models
+│   ├── orchestration/   # Kubernetes Job controller
+│   ├── queue/           # Optional Redis Streams utility
+│   ├── scheduler/       # FIFO, Round Robin, CARS, readiness, recovery
+│   ├── workflows/       # DAG validation and workflow construction
+│   ├── workers/         # Concurrent worker runtime
+│   ├── main.py          # FastAPI application
+│   └── cli.py           # CIRRUS command-line interface
+├── benchmarks/          # Deterministic benchmark simulation
+├── benchmark-results/  # Generated benchmark JSON and SVG
+├── docs/                # Architecture, API, operations, deployment guides
+├── infrastructure/
+│   ├── ansible/         # Worker-host automation
+│   ├── kubernetes/      # API, database, MinIO, controller, RBAC manifests
+│   ├── monitoring/      # Prometheus and Grafana configuration
+│   └── terraform/       # Azure AKS infrastructure scaffold
+├── migrations/          # Alembic migration history
+├── tests/               # Unit and integration tests
+├── workloads/
+│   ├── ngspice/         # Example circuit workload
+│   └── openems/         # Example EM workload
+├── README.md
+└── pyproject.toml
+14. Limitations and Known Constraints
+CIRRUS-K is an engineering prototype and demonstration platform. Its
+current boundaries should be understood before using it for production
+or research claims.
+14.1 License Integration
+Floating-license pools are simulated. There is no claimed integration
+with commercial EDA license servers, vendor entitlement systems, or
+real-time license checkout protocols.
+14.2 Database and High Availability
+SQLite is intended for local or single-host demonstrations. PostgreSQL
+is the intended relational backend for multi-process or cluster-oriented
+execution. The example Kubernetes database and object-store StatefulSets
+are single-replica demonstration services, not highly available managed
+services.
+14.3 Scheduler Scope
+FIFO, Round Robin, and CARS operate at the application task-placement
+layer. CARS is a heuristic, not a proof of globally optimal scheduling.
+In Kubernetes mode, Kubernetes still performs native pod scheduling;
+CIRRUS-K does not replace kube-scheduler.
+14.4 Workload Realism
+The synthetic adapter is intended for deterministic testing and
+repeatable demonstrations. It does not reproduce the numerical behavior,
+runtime distribution, memory profile, or licensing behavior of real
+semiconductor EDA tools.
+14.5 Optional Tool Dependencies
+ngspice and openEMS adapters depend on separately installed native tools
+and compatible Python modules. Their availability and behavior are
+environment-dependent. They are not prerequisites for the synthetic
+workflow.
+14.6 Delivery Semantics and External Side Effects
+Retry and recovery mechanisms can cause a task to be attempted more than
+once. Workload adapters that interact with external systems or produce
+non-repeatable side effects should implement idempotency, safe output
+handling, and duplicate-execution protection.
+14.7 Artifact and Storage Operations
+Content hashing supports identity and reuse of matching successful
+outputs. It does not by itself provide artifact authenticity,
+encryption, retention policy, backup, disaster recovery, or access
+isolation. These controls must be added for production use.
+14.8 Kubernetes and Infrastructure Scaffolding
+The included Kubernetes, Terraform, and Ansible assets are deployment
+scaffolding. They require environment-specific review of images,
+credentials, storage classes, networking, identity, quotas, and
+operational policies. Their presence does not mean a cloud deployment
+has been performed or production-certified.
+14.9 Multi-Tenant Isolation
+The current worker and API design should not be treated as a hardened
+execution boundary for arbitrary untrusted tenants. Strong isolation,
+admission controls, workload sandboxing, quotas, and tenant-aware
+authorization require additional engineering.
+15. Security Considerations
+Security controls must be strengthened before exposing CIRRUS-K beyond a
+trusted development or demonstration environment.
+15.1 Authentication and Transport Security
+- Configure a strong, unique API token when API authentication is
+  enabled.
+- Do not expose the API over an untrusted network without TLS
+  termination.
+- Do not use example credentials or empty tokens outside an isolated
+  development environment.
+- The shared bearer-token model is not a substitute for an identity
+  provider, user-level authorization, or short-lived credentials.
+- Add rate limiting and request monitoring at the API boundary.
+15.2 Secret Management
+- Keep database passwords, object-store credentials, API tokens, and
+  cloud credentials out of source control.
+- Use a dedicated secret manager or an appropriately protected
+  platform secret mechanism.
+- Use Ansible Vault or an equivalent protected secret workflow for
+  automation.
+- Rotate credentials and restrict their scope and lifetime.
+- Review example environment files before using them in shared or
+  exposed environments.
+15.3 Workload Execution
+- Treat candidate parameters and submitted workload data as untrusted
+  input.
+- Validate schemas, payload sizes, file paths, and adapter selection.
+- Continue to use argument-array subprocess invocation rather than
+  shell-interpolated commands.
+- Apply execution timeouts, CPU and memory limits, and process
+  isolation.
+- Restrict workload scripts to approved locations and prevent path
+  traversal.
+- Do not assume subprocess argument safety alone makes arbitrary
+  workloads safe.
+15.4 Kubernetes and Cloud Permissions
+- Apply least-privilege RBAC and service identities.
+- Review controller permissions, node placement behavior, and Job
+  resource limits.
+- Use trusted, scanned, pinned container images and protect the image
+  supply chain.
+- Configure network policies, ingress restrictions, storage
+  permissions, and secret encryption.
+- Replace demonstration database and object-store services with
+  appropriately managed, backed-up services where required.
+- Review Terraform plans, cloud quotas, and costs before provisioning
+  infrastructure.
+15.5 Data Protection and Auditability
+- Define retention and deletion policies for submitted designs, task
+  outputs, and artifacts.
+- Restrict access to stored simulation inputs and outputs.
+- Protect database and object-store backups.
+- Monitor authentication failures, scheduling anomalies, worker
+  failures, and unusual resource consumption.
+- Avoid logging secrets or sensitive design data.
+15.6 Production Readiness Checklist
+Before production use, assess and implement at least:
+- Identity-provider integration and role-based authorization.
+- TLS, rate limiting, and network segmentation.
+- Managed secret storage and credential rotation.
+- Hardened worker isolation and tenant boundaries.
+- Resource quotas and workload admission validation.
+- Managed database and object storage with backup and recovery.
+- Artifact retention, integrity, and access-control policies.
+- Container scanning, signing, and deployment policy enforcement.
+- Centralized logs, metrics, alerting, and incident response.
+- Load, failure-injection, security, and recovery testing.
+16. Future Engineering Directions
+Potential extensions include:
+- Integration with real EDA license managers and vendor tool
+  environments.
+- Stronger multi-tenant identity, authorization, and isolation.
+- More detailed scheduling objectives, workload prediction, and policy
+  evaluation.
+- Live-cluster benchmarking against clearly defined baselines.
+- Advanced artifact provenance, retention, and reproducibility
+  metadata.
+- Improved failure-injection and recovery validation.
+- Production-grade high availability for persistent state and artifact
+  storage.
+- Richer workflow templates for additional semiconductor design and
+  verification pipelines.
+These are potential directions, not claims about currently implemented
+capabilities.
+17. Project Summary
+CIRRUS-K demonstrates an end-to-end architecture for scheduling and
+executing dependency-driven semiconductor simulation workloads. It
+combines a FastAPI control plane, persistent DAG workflows, FIFO/Round
+Robin/CARS scheduling policies, constraint-aware worker placement,
+simulated license coordination, concurrent execution, retry and recovery
+mechanisms, SHA-256 artifact reuse, and optional Kubernetes Job
+orchestration.
 
-```powershell
-Get-ChildItem infrastructure/kubernetes -Filter *.yaml |
-  Where-Object { $_.Name -ne "namespace.yaml" } |
-  ForEach-Object { kubectl apply -f $_.FullName }
-kubectl -n cirrus-k rollout status statefulset/postgres
-kubectl -n cirrus-k rollout status statefulset/minio
-kubectl -n cirrus-k rollout status deployment/cirrus-api
-kubectl -n cirrus-k rollout status deployment/cirrus-controller
-kubectl -n cirrus-k port-forward service/cirrus-api 8000:8000
-```
-
-Submit the same API request as the local setup. The controller places each execution in an actual Kubernetes Job. Jobs use node resource requests/limits and `kubernetes.io/hostname` placement from scheduler decisions. Nodes advertise tools with label `cirrus-k.io/tools=synthetic,ngspice`; otherwise they advertise the synthetic adapter only. Inspect with:
-
-```powershell
-kubectl -n cirrus-k get jobs,pods
-kubectl -n cirrus-k logs deployment/cirrus-controller
-```
-
-The MinIO and PostgreSQL StatefulSets use persistent volumes. The default kind storage class supports single-node `ReadWriteOnce`; cloud clusters need an appropriate storage class. Replace demo images, secrets, storage settings, and the sample single-replica database/object store before production. RBAC grants the controller node discovery and namespaced Job create/list/get only.
-
-## Terraform and Ansible
-
-`infrastructure/terraform` is an Azure AKS network/cluster scaffold. It uses AzureRM 4.x and system-assigned identity; credentials come from Azure CLI/environment. Review costs and quota before applying:
-
-```powershell
-cd infrastructure/terraform
-Copy-Item terraform.tfvars.example terraform.tfvars
-az login
-terraform init
-terraform fmt -check
-terraform validate
-terraform plan
-terraform apply
-az aks get-credentials --resource-group cirrusk-demo-rg --name cirrusk-demo-aks
-```
-
-The AKS scaffold provisions networking and compute, not a managed PostgreSQL database or object store. Configure those services and Kubernetes Secrets separately. Use an Azure identity with permissions to create resource groups, VNets/subnets, and AKS, plus required quota; no subscription or credentials are embedded in Terraform.
-
-`infrastructure/ansible` installs Docker and a systemd-managed CIRRUS worker on Ubuntu hosts. Copy and edit the example inventory, provide database/object-store secrets with Ansible Vault, then:
-
-```powershell
-python -m pip install ansible
-cd infrastructure/ansible
-ansible-vault create group_vars/cirrus_workers/vault.yml
-ansible-playbook site.yml --ask-vault-pass
-```
-
-The vault file should define `vault_cirrus_database_url` and, when needed, object-store credentials. Do not put secret values in inventory or source control.
-
-## Optional simulation tools
-
-- **ngspice:** `workloads/ngspice/rc_demo.cir`; install `ngspice` and submit a candidate with `parameters.adapters.circuit = "ngspice"`. The worker invokes the executable without a shell and captures output. The example Docker image does not bundle ngspice.
-- **openEMS:** `workloads/openems/microstrip.py`; install openEMS and its Python modules and submit `parameters.adapters.em = "openems"`. The API restricts the configured script to `workloads/openems`; openEMS support is optional and environment-dependent.
-- For all repeatable tests and demonstrations, use the default `synthetic` adapter.
-
-## Tests and benchmarks
-
-```powershell
-python -m pip install -e ".[dev]"
-ruff check app tests benchmarks
-mypy app
-pytest
-python -m benchmarks.run --candidates 100 --seed 2026 --output benchmark-results/latest.json
-```
-
-The benchmark writes JSON and SVG from the current deterministic discrete-event simulation. Its Kubernetes comparison is explicitly a best-fit **proxy**, not a measurement of kube-scheduler or a live cluster. For real system timing, submit identical workloads to actual deployments and retain their API/Prometheus exports.
-
-The checked-in `benchmark-results/latest.json` and `latest.svg` were generated by the command above during this build; they report only simulated workload results.
-
-## Repository map
-
-```text
-app/
-  adapters/       synthetic, ngspice, and openEMS adapters
-  artifacts/      SHA-256 local/MinIO artifact store
-  core/           configuration
-  database/       SQLAlchemy sessions
-  licensing/      floating-token leases
-  models/         persistent schema
-  orchestration/  Kubernetes Job controller
-  queue/          optional Redis Streams client
-  scheduler/      FIFO, Round Robin, CARS, readiness/recovery
-  workflows/      DAG validation
-  workers/        concurrent worker runtime
-  main.py         FastAPI
-  cli.py          cirrus CLI
-infrastructure/
-  ansible/        worker host role and playbook
-  kubernetes/     API, database, MinIO, Job controller, and RBAC
-  monitoring/     Prometheus and Grafana configuration
-  terraform/      Azure AKS scaffold
-migrations/       Alembic schema migration
-benchmarks/       deterministic simulation and SVG/JSON output
-tests/            unit and integration tests
-docs/             architecture, API, operations and deployment guides
-```
-
-## Limitations and security notes
-
-- License pools are simulated; no commercial EDA license server integration is claimed.
-- SQLite is suitable for local/single-host demonstrations; use PostgreSQL for multi-process/cluster deployments. Redis Streams are optional and do not replace the database task ledger.
-- The initial migration establishes the baseline schema. Automatic `create_all` is for convenient local setup; manage production schema changes with reviewed Alembic revisions.
-- Kubernetes database and MinIO manifests are single-replica demonstration services, not highly available managed services. Configure managed PostgreSQL/object storage, backups, TLS/ingress, image scanning/signing, policies, and secret management for production.
-- The API token is a simple shared bearer secret. Add an identity provider, TLS termination, rate limiting, network policy, and least-privilege credentials before public deployment.
-- Worker subprocesses use argument arrays and timeouts; workload paths and payload sizes should still be constrained further for multi-tenant untrusted submissions.
-- Kubernetes and optional EDA adapter paths require their external runtimes, permissions, storage classes, and compatible images. No cloud deployment is performed by CI.
-
-## GitHub initialization
-
-Create a GitHub repository, then from the repository root:
-
-```powershell
-git init
-git add .
-git commit -m "Build CIRRUS-K distributed scheduler"
-git branch -M main
-git remote add origin https://github.com/<OWNER>/CIRRUS-K.git
-git push -u origin main
-```
-
-Configure cloud credentials only in protected GitHub environments if you later add an explicit deployment workflow.
-
+Its principal contribution is the integration of workflow state
+management, resource-aware application scheduling, and recoverable task
+execution in a single extensible platform. Its benchmark and integration
+claims are intentionally bounded by the synthetic workload model and the
+deployment components actually exercised.

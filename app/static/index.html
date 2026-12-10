@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIRRUS-K | Distributed Simulation Operations</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">C</div><div><strong>CIRRUS-K</strong><span>Operations</span></div></div>
+    <nav id="nav">
+      <button class="nav-item active" data-page="overview"><span>◫</span>Overview</button>
+      <button class="nav-item" data-page="submit"><span>＋</span>Submit workload</button>
+      <button class="nav-item" data-page="batches"><span>▤</span>Simulation batches</button>
+      <button class="nav-item" data-page="tasks"><span>◎</span>Task monitor</button>
+      <button class="nav-item" data-page="scheduler"><span>⇄</span>CARS scheduler</button>
+      <button class="nav-item" data-page="workers"><span>⬡</span>Workers</button>
+      <button class="nav-item" data-page="licenses"><span>◉</span>Licenses</button>
+      <button class="nav-item" data-page="artifacts"><span>◇</span>Artifacts</button>
+      <button class="nav-item" data-page="logs"><span>≡</span>Execution logs</button>
+      <button class="nav-item" data-page="benchmarks"><span>▥</span>Benchmarks</button>
+      <button class="nav-item" data-page="settings"><span>⚙</span>System settings</button>
+    </nav>
+  </aside>
+  <main>
+    <header class="topbar">
+      <div><p id="eyebrow">CONTROL PLANE</p><h1 id="page-title">Overview</h1></div>
+      <div class="status"><span class="pulse"></span><span id="health-label">Backend healthy</span><time id="clock"></time></div>
+    </header>
+    <section id="content"></section>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

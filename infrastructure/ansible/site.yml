@@ -1,0 +1,6 @@
+- name: Configure CIRRUS-K worker hosts
+  hosts: cirrus_workers
+  become: true
+  roles:
+    - cirrus_worker
+

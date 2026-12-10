@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check app tests benchmarks
+      - run: mypy app
+      - run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container
+        run: docker build --tag cirrus-k:ci .
+      - name: Scan container image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.59.1 image --ignore-unfixed --severity CRITICAL \
+            --exit-code 1 cirrus-k:ci
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - run: terraform fmt -check -recursive
+        working-directory: infrastructure/terraform
+      - run: terraform init -backend=false
+        working-directory: infrastructure/terraform
+      - run: terraform validate
+        working-directory: infrastructure/terraform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install ansible-core==2.18.2
+      - run: ansible-playbook --syntax-check -i inventory.example.ini site.yml
+        working-directory: infrastructure/ansible
+      - name: Validate Kubernetes manifests
+        run: |
+          curl -fsSLo kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar -xzf kubeconform.tar.gz kubeconform
+          ./kubeconform -strict -summary infrastructure/kubernetes/*.yaml
+
+  kind-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: cirrus-ci
+      - name: Build and load application image
+        run: |
+          docker build -t cirrus-k:ci .
+          kind load docker-image cirrus-k:ci --name cirrus-ci
+          kubectl taint nodes --all node-role.kubernetes.io/control-plane- || true
+      - name: Create test-only cluster secrets
+        run: |
+          kubectl apply -f infrastructure/kubernetes/namespace.yaml
+          kubectl -n cirrus-k create secret generic cirrus-db \
+            --from-literal=username=cirrus \
+            --from-literal=password=ci-db-password-change-me
+          kubectl -n cirrus-k create secret generic cirrus-secrets \
+            --from-literal=database-url=postgresql+psycopg://cirrus:ci-db-password-change-me@postgres:5432/cirrus \
+            --from-literal=api-token=ci-token \
+            --from-literal=object-access-key=cirrusci \
+            --from-literal=object-secret-key=ci-minio-password-change-me
+          sed -i 's|ghcr.io/REPLACE_OWNER/cirrus-k:latest|cirrus-k:ci|g' \
+            infrastructure/kubernetes/api.yaml infrastructure/kubernetes/controller.yaml
+      - name: Deploy stack
+        run: |
+          for file in infrastructure/kubernetes/*.yaml; do
+            [ "$(basename "$file")" = "namespace.yaml" ] && continue
+            kubectl apply -f "$file"
+          done
+          kubectl -n cirrus-k rollout status statefulset/postgres --timeout=240s
+          kubectl -n cirrus-k rollout status statefulset/minio --timeout=240s
+          kubectl -n cirrus-k rollout status deployment/cirrus-api --timeout=240s
+          kubectl -n cirrus-k rollout status deployment/cirrus-controller --timeout=240s
+      - name: Submit and verify a Kubernetes-executed workflow
+        run: |
+          kubectl -n cirrus-k port-forward service/cirrus-api 8000:8000 >/dev/null 2>&1 &
+          port_forward_pid=$!
+          trap 'kill "$port_forward_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 2
+          done
+          batch_id=$(curl -fsS -X POST http://127.0.0.1:8000/api/v1/batches \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"kind-ci","synthetic_duration_seconds":0.01,"candidates":[{"name":"ci-candidate","parameters":{"r":1000}}]}' \
+            | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          for attempt in $(seq 1 90); do
+            response=$(curl -fsS "http://127.0.0.1:8000/api/v1/batches/$batch_id")
+            echo "$response" | python -c 'import json,sys; b=json.load(sys.stdin); print(b["status_counts"])'
+            if echo "$response" | python -c 'import json,sys; b=json.load(sys.stdin); raise SystemExit(0 if b["status_counts"].get("succeeded",0) == 5 else 1)'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          kubectl -n cirrus-k get jobs,pods -o wide
+          exit 1

@@ -1,0 +1,10 @@
+RC transient demo
+V1 in 0 PULSE(0 1 0 1n 1n 1u 2u)
+R1 in out 1k
+C1 out 0 1u
+.tran 10n 5u
+.control
+run
+print v(out)
+.endc
+.end

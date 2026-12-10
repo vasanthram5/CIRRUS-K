@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cirrus-controller
+  namespace: cirrus-k
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cirrus-controller
+  template:
+    metadata:
+      labels:
+        app: cirrus-controller
+    spec:
+      serviceAccountName: cirrus-controller
+      containers:
+        - name: controller
+          image: ghcr.io/REPLACE_OWNER/cirrus-k:latest
+          imagePullPolicy: IfNotPresent
+          command: ["cirrus", "k8s-controller"]
+          args: ["--namespace", "cirrus-k", "--image", "ghcr.io/REPLACE_OWNER/cirrus-k:latest"]
+          envFrom:
+            - configMapRef:
+                name: cirrus-config
+          env:
+            - name: CIRRUS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: database-url
+            - name: CIRRUS_OBJECT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: object-access-key
+            - name: CIRRUS_OBJECT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: object-secret-key
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+

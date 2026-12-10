@@ -1,0 +1,16 @@
+[Unit]
+Description=CIRRUS-K distributed simulation worker
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f cirrus-worker
+ExecStart=/usr/bin/docker run --rm --name cirrus-worker --network host --env-file {{ cirrus_worker_env }} {{ cirrus_worker_image }} cirrus worker --count 1 --id {{ cirrus_worker_id }} --cpu {{ cirrus_worker_cpu }} --memory-mb {{ cirrus_worker_memory_mb }} --concurrency {{ cirrus_worker_concurrency }} --tools {{ cirrus_worker_tools }}
+ExecStop=/usr/bin/docker stop --time 20 cirrus-worker
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+

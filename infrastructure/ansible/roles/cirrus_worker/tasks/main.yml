@@ -1,0 +1,77 @@
+- name: Validate required database setting
+  ansible.builtin.assert:
+    that:
+      - cirrus_database_url | length > 0
+    fail_msg: Set vault_cirrus_database_url using Ansible Vault or extra vars.
+
+- name: Validate API health endpoint
+  ansible.builtin.assert:
+    that:
+      - cirrus_api_url | length > 0
+
+- name: Install container runtime
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - ca-certificates
+    state: present
+    update_cache: true
+
+- name: Enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Create CIRRUS configuration directory
+  ansible.builtin.file:
+    path: /etc/cirrus-k
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install worker environment
+  ansible.builtin.template:
+    src: worker.env.j2
+    dest: "{{ cirrus_worker_env }}"
+    owner: root
+    group: root
+    mode: "0640"
+  no_log: true
+
+- name: Install worker service
+  ansible.builtin.template:
+    src: cirrus-worker.service.j2
+    dest: /etc/systemd/system/cirrus-worker.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart CIRRUS worker
+
+- name: Ensure worker service is running
+  ansible.builtin.systemd:
+    name: cirrus-worker
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Verify container runtime responds
+  ansible.builtin.command: docker info
+  changed_when: false
+
+- name: Verify worker registration and API health
+  ansible.builtin.uri:
+    url: "{{ cirrus_api_url }}/api/v1/workers"
+    method: GET
+    headers:
+      X-API-Key: "{{ cirrus_api_token }}"
+    status_code: 200
+    return_content: true
+  register: cirrus_worker_health
+  retries: 10
+  delay: 3
+  until: >-
+    cirrus_worker_health.json.items | selectattr('id', 'equalto', cirrus_worker_id) | list | length > 0
+  no_log: true
+

@@ -1,0 +1,14 @@
+{
+  "title": "CIRRUS-K Overview",
+  "uid": "cirrus-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Tasks by state", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "targets": [{"expr": "cirrus_tasks", "legendFormat": "{{state}}"}]},
+    {"id": 2, "type": "timeseries", "title": "Healthy / unhealthy workers", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "targets": [{"expr": "cirrus_workers", "legendFormat": "{{state}}"}]},
+    {"id": 3, "type": "timeseries", "title": "Available license tokens", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "targets": [{"expr": "cirrus_license_tokens_available", "legendFormat": "{{license}}"}]},
+    {"id": 4, "type": "stat", "title": "Scheduling decisions", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "targets": [{"expr": "cirrus_scheduling_decisions_total"}]}
+  ]
+}
+

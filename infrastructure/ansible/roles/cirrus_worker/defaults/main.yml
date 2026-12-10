@@ -1,0 +1,14 @@
+cirrus_worker_image: "ghcr.io/REPLACE_OWNER/cirrus-k:latest"
+cirrus_api_url: "http://127.0.0.1:8000"
+cirrus_worker_id: "cirrus-{{ inventory_hostname }}"
+cirrus_worker_cpu: "2"
+cirrus_worker_memory_mb: "4096"
+cirrus_worker_concurrency: "2"
+cirrus_worker_tools: "synthetic"
+cirrus_database_url: "{{ vault_cirrus_database_url | default('') }}"
+cirrus_api_token: "{{ vault_cirrus_api_token | default('') }}"
+cirrus_object_endpoint: ""
+cirrus_object_access_key: "{{ vault_object_access_key | default('') }}"
+cirrus_object_secret_key: "{{ vault_object_secret_key | default('') }}"
+cirrus_worker_env: /etc/cirrus-k/worker.env
+

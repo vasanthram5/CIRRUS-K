@@ -1,0 +1,78 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cirrus-api
+  namespace: cirrus-k
+spec:
+  selector:
+    app: cirrus-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cirrus-api
+  namespace: cirrus-k
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cirrus-api
+  template:
+    metadata:
+      labels:
+        app: cirrus-api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/REPLACE_OWNER/cirrus-k:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: cirrus-config
+          env:
+            - name: CIRRUS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: database-url
+            - name: CIRRUS_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: api-token
+            - name: CIRRUS_OBJECT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: object-access-key
+            - name: CIRRUS_OBJECT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cirrus-secrets
+                  key: object-secret-key
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+

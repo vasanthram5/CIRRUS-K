@@ -1,0 +1,6 @@
+- name: Restart CIRRUS worker
+  ansible.builtin.systemd:
+    name: cirrus-worker
+    state: restarted
+    daemon_reload: true
+

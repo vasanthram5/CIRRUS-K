@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in your environment}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in your environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    environment:
+      CIRRUS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CIRRUS_ARTIFACT_DIR: /app/artifacts
+      CIRRUS_OBJECT_ENDPOINT: minio:9000
+      CIRRUS_OBJECT_ACCESS_KEY: ${MINIO_ROOT_USER}
+      CIRRUS_OBJECT_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      CIRRUS_OBJECT_BUCKET: cirrus-artifacts
+      CIRRUS_SCHEDULER: ${CIRRUS_SCHEDULER:-cars}
+      CIRRUS_API_TOKEN: ${CIRRUS_API_TOKEN:-}
+      CIRRUS_LICENSE_POOLS: ${CIRRUS_LICENSE_POOLS}
+      CIRRUS_REDIS_URL: redis://redis:6379/0
+      CIRRUS_REDIS_STREAM: cirrus:events
+    volumes:
+      - artifacts:/app/artifacts
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+  worker:
+    build: .
+    command: ["cirrus", "worker", "--count", "2", "--cpu", "2", "--memory-mb", "4096", "--concurrency", "2"]
+    environment:
+      CIRRUS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CIRRUS_ARTIFACT_DIR: /app/artifacts
+      CIRRUS_OBJECT_ENDPOINT: minio:9000
+      CIRRUS_OBJECT_ACCESS_KEY: ${MINIO_ROOT_USER}
+      CIRRUS_OBJECT_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      CIRRUS_OBJECT_BUCKET: cirrus-artifacts
+      CIRRUS_LICENSE_POOLS: ${CIRRUS_LICENSE_POOLS}
+      CIRRUS_REDIS_URL: redis://redis:6379/0
+      CIRRUS_REDIS_STREAM: cirrus:events
+    volumes:
+      - artifacts:/app/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+  redis:
+    image: redis:7.4.2-alpine
+    profiles: ["redis"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-02-07T23-21-09Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in your environment}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in your environment}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  postgres-data:
+  artifacts:
+  redis-data:
+  minio-data:
+

@@ -1,0 +1,87 @@
+{
+  "generated_at": "2026-12-09T10:07:29.647168+00:00",
+  "benchmark_type": "simulated_discrete_event",
+  "seed": 2026,
+  "worker_model": [
+    {
+      "id": "worker-a",
+      "cpu": 4.0,
+      "memory": 8192,
+      "concurrency": 2
+    },
+    {
+      "id": "worker-b",
+      "cpu": 4.0,
+      "memory": 8192,
+      "concurrency": 2
+    },
+    {
+      "id": "worker-c",
+      "cpu": 8.0,
+      "memory": 16384,
+      "concurrency": 3
+    }
+  ],
+  "license_pool": {
+    "ngspice": 2,
+    "openems": 1
+  },
+  "results": [
+    {
+      "strategy": "fifo",
+      "candidate_count": 20,
+      "task_count": 100,
+      "makespan_seconds": 4.3646,
+      "mean_queue_wait_seconds": 0.357747,
+      "worker_cpu_utilization": 0.193967,
+      "license_wait_seconds": 22.9503,
+      "failed_tasks": 0,
+      "recomputed_tasks": 0,
+      "artifact_cache_hits": 0,
+      "candidate_retention": 1.0,
+      "baseline_note": "Discrete-event simulation with fixed synthetic task durations"
+    },
+    {
+      "strategy": "round_robin",
+      "candidate_count": 20,
+      "task_count": 100,
+      "makespan_seconds": 4.3646,
+      "mean_queue_wait_seconds": 0.357747,
+      "worker_cpu_utilization": 0.193967,
+      "license_wait_seconds": 22.9503,
+      "failed_tasks": 0,
+      "recomputed_tasks": 0,
+      "artifact_cache_hits": 0,
+      "candidate_retention": 1.0,
+      "baseline_note": "Discrete-event simulation with fixed synthetic task durations"
+    },
+    {
+      "strategy": "cars",
+      "candidate_count": 20,
+      "task_count": 100,
+      "makespan_seconds": 4.3142,
+      "mean_queue_wait_seconds": 0.348675,
+      "worker_cpu_utilization": 0.196233,
+      "license_wait_seconds": 22.7507,
+      "failed_tasks": 0,
+      "recomputed_tasks": 0,
+      "artifact_cache_hits": 0,
+      "candidate_retention": 1.0,
+      "baseline_note": "Discrete-event simulation with fixed synthetic task durations"
+    },
+    {
+      "strategy": "kubernetes",
+      "candidate_count": 20,
+      "task_count": 100,
+      "makespan_seconds": 4.3142,
+      "mean_queue_wait_seconds": 0.348675,
+      "worker_cpu_utilization": 0.196233,
+      "license_wait_seconds": 22.7507,
+      "failed_tasks": 0,
+      "recomputed_tasks": 0,
+      "artifact_cache_hits": 0,
+      "candidate_retention": 1.0,
+      "baseline_note": "Kubernetes proxy: deterministic best-fit packing; not a measurement of kube-scheduler"
+    }
+  ]
+}
